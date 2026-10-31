@@ -1,0 +1,8 @@
+[Unit]
+Description=memfacts: why-lines from the queue, only while Qwen is idle
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/user/spaces/dev/memfacts
+ExecStart=/usr/bin/python3 /home/user/spaces/dev/memfacts/why.py idle 3
+TimeoutStartSec=900

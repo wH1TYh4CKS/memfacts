@@ -1,0 +1,7 @@
+[Unit]
+Description=memfacts: copy new claude-mem tool calls into facts (read-only on claude-mem.db)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/user/spaces/dev/memfacts
+ExecStart=/usr/bin/python3 /home/user/spaces/dev/memfacts/memfacts.py sync

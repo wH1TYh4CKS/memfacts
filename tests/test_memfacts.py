@@ -1,0 +1,222 @@
+"""Main-path tests: planted secrets never stored, facts are verbatim, Bash rules pick the right fields."""
+import json
+from datetime import datetime, timezone
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import memfacts  # noqa: E402
+
+SECRETS = [
+    "sk-proj-FAKEfakeFAKEfake1234567890abcd",
+    "ghp_FAKEfakeFAKEfakeFAKEfake1234567890",
+    "github_pat_FAKE_fakeFAKEfake1234567890",
+    "xoxb-1234567890-FAKEfakeFAKE",
+    "AKIAFAKEFAKEFAKEFAKE",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlLXVzZXIifQ.FAKEsignatureFAKE",
+    "Bearer FAKEbearerTOKEN0987654321",
+    "hunter2-fake-password",
+    "FAKEcookieVALUEsession123",
+    "FAKEenvSECRETvalue42",
+]
+
+ROWS = [
+    ("Bash", {"command": f"curl -H 'Authorization: {SECRETS[6]}' https://api.example/x > out/res.json",
+              "description": "Fetch with token"},
+     {"stdout": f"key {SECRETS[0]} ok", "stderr": "", "interrupted": False}),
+    ("Bash", {"command": f"export GITHUB_TOKEN={SECRETS[1]}; git push", "description": "Push"},
+     {"error": f"Exit code 128\nfatal: Authentication failed for {SECRETS[2]}\nremote: Permission denied"}),
+    ("Bash", {"command": "cp a.txt b.txt dest/; mv old.py new.py; echo hi | tee -a log.txt"},
+     {"stdout": "hi", "stderr": ""}),
+    ("Write", {"file_path": "/tmp/x/.env",
+               "content": f"# app settings\nAWS_ACCESS_KEY_ID={SECRETS[4]}\nDB_PASSWORD={SECRETS[7]}\nAPI_SECRET={SECRETS[9]}\n"},
+     {"type": "create", "filePath": "/tmp/x/.env"}),
+    ("WebFetch", {"url": f"https://x.example/?t={SECRETS[5]}", "prompt": "read"}, {"text": f"Cookie: session={SECRETS[8]}"}),
+    ("Agent", {"description": "Slack check", "prompt": f"use {SECRETS[3]}"}, {"status": "completed"}),
+]
+
+
+@pytest.fixture()
+def dbs(tmp_path, monkeypatch):
+    src = tmp_path / "src.db"
+    con = sqlite3.connect(src)
+    con.executescript("""
+      create table tool_uses(id integer primary key, tool_use_id text, content_session_id text, prompt_number integer,
+        project text, tool_name text, tool_input text, tool_response text, cwd text, created_at_epoch integer);
+      create table user_prompts(id integer primary key, content_session_id text, prompt_number integer,
+        prompt_text text, created_at_epoch integer);""")
+    for i, (tool, inp, resp) in enumerate(ROWS, 1):
+        con.execute("insert into tool_uses values (?,?,?,?,?,?,?,?,?,?)",
+                    (i, f"toolu_{i}", "sess-test", 1, "dev", tool, json.dumps(inp), json.dumps(resp), "/home/u/proj", int(datetime.now(timezone.utc).timestamp()) + i))
+    con.execute("insert into user_prompts values (1,'sess-test',1,?,9999999999)", (f"my key is {SECRETS[0]} please store",))
+    con.commit()
+    monkeypatch.setattr(memfacts, "SRC_DB", src)
+    monkeypatch.setattr(memfacts, "OUT_DB", tmp_path / "out.db")
+    monkeypatch.setattr(memfacts.transcripts, "ROOT", tmp_path / "no-transcripts")
+    memfacts.sync()
+    return sqlite3.connect(tmp_path / "out.db")
+
+
+def stored_text(db):
+    vals = [r[0] for r in db.execute("select value from facts")] + [r[0] for r in db.execute("select text from prompts")]
+    return "\n".join(vals)
+
+
+def test_planted_secrets_never_stored(dbs):
+    text = stored_text(dbs)
+    leaked = [s for s in SECRETS if s in text or s.split()[-1] in text]
+    assert leaked == []
+    assert "[REDACTED]" in text
+
+
+def test_every_fact_verbatim(dbs):
+    total, bad = memfacts.unverified_facts()
+    assert total > 0 and bad == []
+
+
+def facts_of(db, src_id):
+    return [tuple(r) for r in db.execute("select field, value from facts where src=? order by id", (f"cm:{src_id}",))]
+
+
+def test_bash_failure_fields(dbs):
+    f = facts_of(dbs, 2)
+    assert ("exit", "128") in f
+    assert any(k == "error" and "Authentication failed" in v for k, v in f)
+    assert any(k == "error" and "Permission denied" in v for k, v in f)
+
+
+def test_bash_written_paths(dbs):
+    assert ("wrote", "out/res.json") in facts_of(dbs, 1)
+    wrote = {v for k, v in facts_of(dbs, 3) if k == "wrote"}
+    assert wrote == {"dest/", "new.py", "log.txt"}
+
+
+def test_write_doc_line_and_cwd(dbs):
+    f = facts_of(dbs, 4)
+    assert ("path", "/tmp/x/.env") in f and ("action", "create") in f and ("doc", "app settings") in f
+    assert not any(k == "cwd" for k, _ in f)
+    assert ("cwd", "/home/u/proj") in facts_of(dbs, 3)
+
+
+def test_sync_is_incremental(dbs, capsys):
+    memfacts.sync()
+    assert "0 facts from claude-mem" in capsys.readouterr().out
+
+
+def test_heredoc_and_arrows_are_not_redirects():
+    cmd = "cd x && python3 - <<'EOF'\nold = \"listen -> wa/inbox.jsonl\"\nopen('a','w')\nEOF\necho ok > done.txt; f => g"
+    assert memfacts.written_paths(cmd) == ["done.txt"]
+
+
+def test_rust_doc_line():
+    assert memfacts.doc_line("//! Render one page.\nuse x;") == "Render one page."
+
+
+# ---- transcripts ----
+
+def line(**kw):
+    return json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "cwd": "/home/u/spaces/dev", **kw}) + "\n"
+
+
+def use(tuid, name, inp):
+    return line(type="assistant", message={"content": [{"type": "tool_use", "id": tuid, "name": name, "input": inp}]})
+
+
+def result(tuid, full, is_error=False):
+    return line(type="user", toolUseResult=full,
+                message={"content": [{"type": "tool_result", "tool_use_id": tuid, "content": str(full), "is_error": is_error}]})
+
+
+@pytest.fixture()
+def tx(tmp_path, monkeypatch):
+    root = tmp_path / "projects"
+    (root / "-home-u" / "sess1" / "subagents").mkdir(parents=True)
+    main = root / "-home-u" / "sess1.jsonl"
+    main.write_text(
+        line(type="user", message={"content": f"fix the push, token {SECRETS[1]}"})
+        + use("t1", "Bash", {"command": "git push > push.log", "description": "Push"})
+        + result("t1", f"Error: Exit code 1\nremote: Permission denied for {SECRETS[0]}", is_error=True)
+        + line(type="user", isMeta=True, message={"content": "meta, not a prompt"})
+        + line(type="user", message={"content": "now write the notes"})
+        + use("t2", "Write", {"file_path": "/home/u/notes.md", "content": "# Notes\nbody"})
+        + result("t2", {"type": "create", "filePath": "/home/u/notes.md"})
+        + use("t3", "Bash", {"command": "sleep 999"}))
+    (root / "-home-u" / "sess1" / "subagents" / "agent-a1.jsonl").write_text(
+        line(type="user", message={"content": "sub task"}) + use("s1", "Read", {"file_path": "/x/y.py"})
+        + result("s1", {"file": {"filePath": "/x/y.py"}}) + '{"type": "user", "half written')
+    (root / "-home-user--claude-mem-observer-sessions").mkdir()
+    (root / "-home-user--claude-mem-observer-sessions" / "o.jsonl").write_text(use("o1", "Bash", {"command": "observer"}))
+    monkeypatch.setattr(memfacts.transcripts, "ROOT", root)
+    monkeypatch.setattr(memfacts, "SRC_DB", tmp_path / "missing.db")
+    monkeypatch.setattr(memfacts, "OUT_DB", tmp_path / "out.db")
+    memfacts.sync()
+    return sqlite3.connect(tmp_path / "out.db"), main
+
+
+def tx_facts(db, tuid):
+    return [tuple(r) for r in db.execute("select session, prompt_number, field, value from facts where tool_use_id=?"
+                                         " order by id", (tuid,))]
+
+
+def test_transcript_pairs_use_and_result(tx):
+    db, _ = tx
+    f = tx_facts(db, "t1")
+    assert ("sess1", 1, "exit", "1") in f and ("sess1", 1, "wrote", "push.log") in f
+    assert ("sess1", 1, "cwd", "/home/u/spaces/dev") in f
+    assert ("sess1", 2, "action", "create") in tx_facts(db, "t2")
+
+
+def test_transcript_prompts_skip_meta_and_redact(tx):
+    db, _ = tx
+    rows = db.execute("select prompt_number, text from prompts where session='sess1' order by 1").fetchall()
+    assert [n for n, _ in rows] == [1, 2] and SECRETS[1] not in rows[0][1]
+    assert SECRETS[0] not in stored_text(db)
+
+
+def test_transcript_subagent_session_and_half_line(tx):
+    db, _ = tx
+    assert ("sess1/agent-a1", 1, "file_path", "/x/y.py") in tx_facts(db, "s1")
+    assert not tx_facts(db, "o1")
+
+
+def test_transcript_unfinished_call_waits_then_resumes(tx):
+    db, main = tx
+    assert not tx_facts(db, "t3")
+    with open(main, "a") as f:
+        f.write(result("t3", {"stdout": "", "stderr": "", "interrupted": True}))
+    memfacts.sync()
+    assert ("sess1", 2, "command", "sleep 999") in tx_facts(db, "t3")
+    assert len(tx_facts(db, "t1")) == 6  # earlier lines not read twice
+
+
+def test_transcript_facts_verbatim(tx):
+    total, bad = memfacts.unverified_facts()
+    assert total > 0 and bad == []
+
+
+def test_junk_redirect_targets_dropped():
+    cmd = "grep -n 'a>[^' x; sed 's/>[0-9]*//' y; echo hi > 'q'; journalctl >--no-pager; echo ok > out.txt"
+    assert memfacts.written_paths(cmd) == ["out.txt"]
+
+
+def test_notices_are_not_prompts():
+    tp = memfacts.transcripts.prompt_text
+    assert tp({"type": "user", "message": {"content": "<task-notification> <task-id>x</task-id>"}}) is None
+    assert tp({"type": "user", "message": {"content": "<bash-input>ls</bash-input>"}}) is None
+    assert tp({"type": "user", "message": {"content": "fix it"}}) == "fix it"
+
+
+def test_prune_drops_old_tasks_only(tx):
+    db, main = tx
+    old = int(datetime.now(timezone.utc).timestamp()) - 100 * 86400
+    db.execute("update facts set ts=? where session='sess1' and prompt_number=1", (old,))
+    db.execute("update prompts set ts=? where session='sess1' and prompt_number=1", (old,))
+    db.commit()
+    memfacts.prune(90)
+    assert not tx_facts(db, "t1") and tx_facts(db, "t2")
+    assert not memfacts.search(db, ["push"]) and memfacts.search(db, ["notes"])
+    memfacts.sync()
+    assert not tx_facts(db, "t1")  # not re-imported from the transcript
