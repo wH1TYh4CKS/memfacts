@@ -22,6 +22,15 @@ def session_of(path):
     return f"{path.parent.parent.name}/{path.stem}" if path.parent.name == "subagents" else path.stem
 
 
+def parse_object(raw):
+    """The line as a JSON object, else None (broken JSON, or a bare list, string, number or null)."""
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def read_lines(path, offset):
     """[(line_offset, obj)] for every complete line after offset, plus the offset to resume from."""
     with open(path, "rb") as f:
@@ -30,10 +39,9 @@ def read_lines(path, offset):
     end = data.rfind(b"\n") + 1
     out, pos = [], offset
     for raw in data[:end].split(b"\n")[:-1]:
-        try:
-            out.append((pos, json.loads(raw)))
-        except ValueError:
-            pass
+        obj = parse_object(raw)
+        if obj is not None:
+            out.append((pos, obj))
         pos += len(raw) + 1
     return out, offset + end
 

@@ -220,3 +220,23 @@ def test_prune_drops_old_tasks_only(tx):
     assert not memfacts.search(db, ["push"]) and memfacts.search(db, ["notes"])
     memfacts.sync()
     assert not tx_facts(db, "t1")  # not re-imported from the transcript
+
+
+NON_OBJECTS = '[1, 2]\n"text"\n42\nnull\ntrue\n'
+
+
+def test_read_lines_skips_non_object_json(tmp_path):
+    path = tmp_path / "s.jsonl"
+    path.write_text(NON_OBJECTS + '{"a": 1}\n')
+    lines, resume = memfacts.transcripts.read_lines(path, 0)
+    assert lines == [(len(NON_OBJECTS), {"a": 1})]
+    assert resume == path.stat().st_size
+
+
+def test_sync_continues_past_non_object_line(tx):
+    db, main = tx
+    with open(main, "a") as f:
+        f.write("\n" + NON_OBJECTS + use("t4", "Read", {"file_path": "/x/after.py"})
+                + result("t4", {"file": {"filePath": "/x/after.py"}}))
+    memfacts.sync()
+    assert ("sess1", 2, "file_path", "/x/after.py") in tx_facts(db, "t4")
