@@ -240,3 +240,19 @@ def test_sync_continues_past_non_object_line(tx):
                 + result("t4", {"file": {"filePath": "/x/after.py"}}))
     memfacts.sync()
     assert ("sess1", 2, "file_path", "/x/after.py") in tx_facts(db, "t4")
+
+
+@pytest.mark.parametrize("text, secret", [
+    ("mysql --user root --password hunter2xyz mydb", "hunter2xyz"),
+    ("deploy --api-key abcd1234efgh --verbose", "abcd1234efgh"),
+    ("cli login --token s3cr3tvalue", "s3cr3tvalue"),
+    ("git clone https://alice:pa55w0rd@example.com/repo.git", "pa55w0rd"),
+    ("curl 'postgres://admin:longpass99@db.local:5432/app'", "longpass99"),
+])
+def test_cli_flag_and_url_credentials_redacted(text, secret):
+    assert secret not in memfacts.redact(text)
+
+
+def test_redact_keeps_plain_urls_and_flags():
+    text = "git clone https://example.com/repo.git --depth 1"
+    assert memfacts.redact(text) == text
