@@ -253,6 +253,15 @@ def test_cli_flag_and_url_credentials_redacted(text, secret):
     assert secret not in memfacts.redact(text)
 
 
+@pytest.mark.parametrize("text, secret", [
+    ('{"password": "hunter2xyz"}', "hunter2xyz"),
+    ("{'api_key': 'abcd1234efgh'}", "abcd1234efgh"),
+    ('{"db": {"client_secret":"s3cr3tvalue"}}', "s3cr3tvalue"),
+])
+def test_quoted_key_json_and_dict_secrets_redacted(text, secret):
+    assert secret not in memfacts.redact(text)
+
+
 def test_redact_keeps_plain_urls_and_flags():
     text = "git clone https://example.com/repo.git --depth 1"
     assert memfacts.redact(text) == text
