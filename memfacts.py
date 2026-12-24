@@ -34,7 +34,8 @@ ARG_KEYS = ("description", "query", "url", "file_path", "path", "pattern", "acti
 # ---- redaction ----
 
 SECRET_RES = [
-    re.compile(r"\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{12,}"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}|\bhf_[A-Za-z0-9]{20,}|\bglpat-[A-Za-z0-9_-]{16,}|\bnpm_[A-Za-z0-9]{20,}"),
     re.compile(r"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bxox[abpors]-[A-Za-z0-9-]{10,}"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
@@ -42,9 +43,11 @@ SECRET_RES = [
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"""(?i)\b(cookie|set-cookie|authorization)\s*:\s*[^\n'"]+"""),
     re.compile(r"(?i)\b[A-Z0-9_]*(password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Z0-9_]*"
-               r"""["']?\s*[=:]\s*["']?[^\s"',;]{4,}"""),
+               r"""["']?\s*[=:]\s*(?:"[^"\n]{4,}"|'[^'\n]{4,}'|["']?[^\s"',;]{4,})"""),
     re.compile(r"(?i)(?<![\w-])--?[a-z0-9-]*(password|passwd|secret|token|api-?key|access-?key|private-?key)[a-z0-9-]*"
                r"""\s+["']?[^\s"',;-][^\s"',;]{3,}"""),
+    re.compile(r"(?i)\bcurl\b[^\n|;&]*?\s(-u|--user)[\s=]+['\"]?[^\s:'\"]+:[^\s'\"]+"),
+    re.compile(r"(?i)\bsshpass\s+-p\s*['\"]?[^\s'\"]+"),
     re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:[^/\s@'\"]+@"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"),
 ]
@@ -54,6 +57,17 @@ def redact(text):
     for rx in SECRET_RES:
         text = rx.sub("[REDACTED]", text)
     return text
+
+
+def redact_all(obj):
+    """The same JSON value with every string redacted (used before anything is stored)."""
+    if isinstance(obj, str):
+        return redact(obj)
+    if isinstance(obj, dict):
+        return {k: redact_all(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact_all(v) for v in obj]
+    return obj
 
 
 # ---- reading the source (read-only) ----
@@ -148,15 +162,15 @@ def doc_line(content):
 
 
 def write_facts(inp, resp):
-    facts = [("path", inp.get("file_path", ""))]
+    facts = [("path", redact(inp.get("file_path", "")))]
     if resp.get("type"):
         facts.append(("action", resp["type"]))
-    doc = redact(doc_line(inp.get("content", "")))
+    doc = doc_line(redact(inp.get("content", "")))
     return facts + ([("doc", doc)] if doc else [])
 
 
 def edit_facts(inp, resp):
-    return [("path", inp.get("file_path", ""))]
+    return [("path", redact(inp.get("file_path", "")))]
 
 
 def arg_facts(inp, resp):
@@ -229,7 +243,7 @@ def store_facts(db, call, inp, resp, src):
     tuid, sess, pn, proj, tool, cwd, ts = call
     facts = row_facts(tool, inp if isinstance(inp, dict) else {}, resp)
     if facts and cwd and tool == "Bash":
-        facts.append(("cwd", cwd))
+        facts.append(("cwd", redact(cwd)))
     db.executemany("insert into facts(src, tool_use_id, session, prompt_number, project, tool, field, value, ts)"
                    " values (?,?,?,?,?,?,?,?,?)", [(src, tuid, sess, pn, proj, tool, f, v, ts) for f, v in facts])
     db.execute("insert or ignore into done values (?)", (tuid,))
@@ -251,9 +265,9 @@ def hold_call(db, path, off, obj, session, n, use):
     tuid, tool, inp = use
     if is_done(db, tuid):
         return
-    cwd = obj.get("cwd") or ""
+    cwd = redact(obj.get("cwd") or "")
     db.execute("insert or replace into pending values (?,?,?,?,?,?,?,?,?,?)",
-               (tuid, session, n, Path(cwd).name, tool, json.dumps(inp), cwd, transcripts.epoch(obj), str(path), off))
+               (tuid, session, n, Path(cwd).name, tool, json.dumps(redact_all(inp)), cwd, transcripts.epoch(obj), str(path), off))
 
 
 def finish_call(db, path, off, tuid, resp):

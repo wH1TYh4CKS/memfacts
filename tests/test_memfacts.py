@@ -265,3 +265,58 @@ def test_quoted_key_json_and_dict_secrets_redacted(text, secret):
 def test_redact_keeps_plain_urls_and_flags():
     text = "git clone https://example.com/repo.git --depth 1"
     assert memfacts.redact(text) == text
+
+
+# ---- redaction gaps: more token formats, paths, unfinished calls, cut-off text ----
+
+@pytest.mark.parametrize("text, secret", [
+    ("STRIPE=sk_live_FAKE1234567890abcdefgh", "sk_live_FAKE1234567890abcdefgh"),
+    ("key AIzaFAKEfakeFAKEfakeFAKEfakeFAKEfake123 used", "AIzaFAKEfakeFAKEfakeFAKEfakeFAKEfake123"),
+    ("login with hf_FAKEfakeFAKEfakeFAKEfakeFAKEfake12", "hf_FAKEfakeFAKEfakeFAKEfakeFAKEfake12"),
+    ("git clone with glpat-" + "FAKEfakeFAKEfake1234", "glpat-" + "FAKEfakeFAKEfake1234"),
+    ("npm publish npm_FAKEfakeFAKEfakeFAKEfakeFAKEfake1234", "npm_FAKEfakeFAKEfakeFAKEfakeFAKEfake1234"),
+    ("curl -u alice:hunter2pw https://x.example", "hunter2pw"),
+    ("curl --user alice:hunter2pw https://x.example", "hunter2pw"),
+    ("sshpass -p hunter2pw ssh host", "hunter2pw"),
+    ('export DB_PASSWORD="my long pass phrase"', "pass phrase"),
+])
+def test_more_secret_formats_redacted(text, secret):
+    assert secret not in memfacts.redact(text)
+
+
+def test_secret_cut_by_length_limit_is_still_redacted():
+    secret = "ghp_FAKEfakeFAKEfakeFAKEfake1234567890"
+    content = "# " + "x" * (memfacts.ARG_MAX - 18) + " " + secret + "\nbody"
+    inp = {"file_path": "/a/b.py", "content": content}
+    facts = memfacts.row_facts("Write", inp, {"type": "create"})
+    assert secret[:14] not in "\n".join(v for _, v in facts)
+
+
+@pytest.fixture()
+def leak(tmp_path, monkeypatch):
+    token = "ghp_FAKEfakeFAKEfakeFAKEfake1234567890"
+    root = tmp_path / "projects" / "-home-u"
+    root.mkdir(parents=True)
+    main = root / "sess9.jsonl"
+    main.write_text(
+        line(type="user", message={"content": "set things up"})
+        + use("w1", "Write", {"file_path": f"/x/{token}.txt", "content": "hi"})
+        + result("w1", {"type": "create"})
+        + use("e1", "Edit", {"file_path": f"/x/{token}.py", "old_string": "a", "new_string": "b"})
+        + result("e1", {"type": "update"})
+        + use("b1", "Bash", {"command": f"export GITHUB_TOKEN={token}; sleep 999"}))  # no result yet
+    monkeypatch.setattr(memfacts.transcripts, "ROOT", tmp_path / "projects")
+    monkeypatch.setattr(memfacts, "SRC_DB", tmp_path / "missing.db")
+    monkeypatch.setattr(memfacts, "OUT_DB", tmp_path / "out.db")
+    memfacts.sync()
+    return token, tmp_path / "out.db"
+
+
+def test_no_secret_in_any_table_or_in_the_database_file(leak):
+    token, path = leak
+    db = sqlite3.connect(path)
+    tables = [r[0] for r in db.execute("select name from sqlite_master where type='table'")]
+    dump = "\n".join(str(row) for t in tables for row in db.execute(f'select * from "{t}"'))
+    assert token not in dump and token[:12] not in dump
+    assert token.encode() not in path.read_bytes()
+    assert db.execute("select count(*) from pending").fetchone()[0] == 1  # the unfinished call was held
