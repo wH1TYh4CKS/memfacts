@@ -73,7 +73,7 @@ def test_planted_secrets_never_stored(dbs):
 
 
 def test_every_fact_verbatim(dbs):
-    total, bad = memfacts.unverified_facts()
+    total, bad, _ = memfacts.unverified_facts()
     assert total > 0 and bad == []
 
 
@@ -193,7 +193,7 @@ def test_transcript_unfinished_call_waits_then_resumes(tx):
 
 
 def test_transcript_facts_verbatim(tx):
-    total, bad = memfacts.unverified_facts()
+    total, bad, _ = memfacts.unverified_facts()
     assert total > 0 and bad == []
 
 
@@ -320,3 +320,34 @@ def test_no_secret_in_any_table_or_in_the_database_file(leak):
     assert token not in dump and token[:12] not in dump
     assert token.encode() not in path.read_bytes()
     assert db.execute("select count(*) from pending").fetchone()[0] == 1  # the unfinished call was held
+
+
+# ---- ordinary bad data must not stop sync or check ----
+
+def test_malformed_call_is_logged_and_skipped(tx, capsys):
+    db, main = tx
+    with open(main, "a") as f:
+        f.write(line(type="assistant", message={"content": ["stray text", {"type": "tool_use", "id": "bad1", "name": "Edit",
+                                                                         "input": {"file_path": 5}}]})
+                + result("bad1", {"type": "update"})
+                + use("good1", "Read", {"file_path": "/x/good.py"}) + result("good1", {"file": {"filePath": "/x/good.py"}}))
+    memfacts.sync()
+    assert ("sess1", 2, "file_path", "/x/good.py") in tx_facts(db, "good1")
+    assert "bad1" in capsys.readouterr().err
+    memfacts.sync()  # and the next sync is not blocked either
+
+
+def test_check_counts_facts_whose_source_file_is_gone(tx, capsys):
+    db, main = tx
+    main.unlink()
+    assert memfacts.check() is True  # nothing is wrong with a fact whose source is gone, but it is not verified
+    out = capsys.readouterr().out
+    assert "source gone" in out and "0 not verbatim" in out
+    assert "verified" in out
+
+
+def test_check_reports_changed_source_and_still_exits_nonzero(tx, capsys):
+    db, main = tx
+    main.write_text(main.read_text().replace("git push > push.log", "git push > pusX.log"))
+    assert memfacts.check() is False
+    assert "not verbatim" in capsys.readouterr().out

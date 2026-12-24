@@ -279,6 +279,15 @@ def finish_call(db, path, off, tuid, resp):
     return store_facts(db, row[:7], json.loads(row[7]), resp, f"tx:{path}:{row[8]}:{off}")
 
 
+def skip_bad_call(tuid, fn, *args):
+    """Run one step for one tool call; a malformed call is logged and skipped so it cannot block every later sync."""
+    try:
+        return fn(*args)
+    except (TypeError, ValueError, AttributeError, KeyError, IndexError) as e:
+        print(f"skipped malformed tool call {tuid}: {type(e).__name__}: {e}", file=sys.stderr)
+        return 0
+
+
 def read_transcript(db, path):
     offset, n = file_state(db, path)
     lines, new_offset = transcripts.read_lines(path, offset)
@@ -289,9 +298,9 @@ def read_transcript(db, path):
             n += 1
             store_prompt(db, session, n, text, transcripts.epoch(obj))
         for use in transcripts.tool_uses(obj):
-            hold_call(db, path, off, obj, session, n, use)
+            skip_bad_call(use[0], hold_call, db, path, off, obj, session, n, use)
         for tuid, resp in transcripts.tool_results(obj):
-            stored += finish_call(db, path, off, tuid, resp)
+            stored += skip_bad_call(tuid, finish_call, db, path, off, tuid, resp) or 0
     db.execute("insert or replace into files values (?,?,?)", (str(path), new_offset, n))
     return len(lines), stored
 
@@ -506,31 +515,38 @@ def src_text(src_db, src):
     """Redacted text of the source a fact was copied from: a claude-mem row or transcript lines."""
     kind, _, rest = src.partition(":")
     if kind == "cm":
-        tin, tresp, cwd = src_db.execute("select tool_input, tool_response, cwd from tool_uses where id=?", (int(rest),)).fetchone()
-        return source_text(parse_json(tin), parse_json(tresp), cwd)
+        row = src_db and src_db.execute("select tool_input, tool_response, cwd from tool_uses where id=?", (int(rest),)).fetchone()
+        return source_text(parse_json(row[0]), parse_json(row[1]), row[2]) if row else None
     path, use_off, res_off = rest.rsplit(":", 2)
-    objs = [transcripts.read_line_at(path, int(o)) for o in (use_off, res_off) if o]
+    if not Path(path).exists():
+        return None
+    try:
+        objs = [transcripts.read_line_at(path, int(o)) for o in (use_off, res_off) if o]
+    except ValueError:  # the file changed: the line is no longer where the fact was copied from
+        return ""
     return redact("\n".join(s for o in objs for s in string_leaves(o)))
 
 
 def unverified_facts():
-    """Facts whose value is not a verbatim substring of their redacted source."""
+    """(facts checked, facts not verbatim, facts whose source is gone). A gone source is not counted as wrong."""
     src_db = open_source() if SRC_DB.exists() else None
-    bad, total, cache = [], 0, {}
+    bad, total, gone, cache = [], 0, 0, {}
     for fid, src, field, value in open_store().execute("select id, src, field, value from facts order by src"):
         if src not in cache:
             cache = {src: src_text(src_db, src)}
         total += 1
-        if value not in cache[src]:
+        if cache[src] is None:
+            gone += 1
+        elif value not in cache[src]:
             bad.append((fid, src, field, value))
-    return total, bad
+    return total, bad, gone
 
 
 def check():
-    total, bad = unverified_facts()
+    total, bad, gone = unverified_facts()
     for fid, rid, field, value in bad[:20]:
         print(f"NOT VERBATIM fact {fid} (src {rid}) {field}: {value[:120]!r}")
-    print(f"checked {total} facts, {len(bad)} not verbatim")
+    print(f"checked {total} facts: {total - len(bad) - gone} verified, {len(bad)} not verbatim, {gone} source gone")
     return not bad
 
 

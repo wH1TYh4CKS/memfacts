@@ -76,7 +76,8 @@ def tool_uses(obj):
     c = content_of(obj)
     if obj.get("type") != "assistant" or not isinstance(c, list):
         return []
-    return [(b["id"], b["name"], b.get("input") or {}) for b in c if b.get("type") == "tool_use" and b.get("id")]
+    return [(b["id"], b["name"], b.get("input") or {}) for b in c
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") and b.get("name")]
 
 
 def result_of(block, obj, only):
@@ -97,5 +98,5 @@ def tool_results(obj):
     c = content_of(obj)
     if obj.get("type") != "user" or not isinstance(c, list):
         return []
-    blocks = [b for b in c if b.get("type") == "tool_result" and b.get("tool_use_id")]
+    blocks = [b for b in c if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id")]
     return [(b["tool_use_id"], result_of(b, obj, len(blocks) == 1)) for b in blocks]
