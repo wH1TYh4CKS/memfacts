@@ -319,10 +319,14 @@ def flush_stale(db, now):
 def sync_transcripts(db):
     n_lines = n_facts = 0
     for path in transcripts.transcript_files():
-        if path.stat().st_size > file_state(db, path)[0]:
-            lines, facts = read_transcript(db, path)
-            n_lines, n_facts = n_lines + lines, n_facts + facts
-            db.commit()
+        try:
+            if path.stat().st_size > file_state(db, path)[0]:
+                lines, facts = read_transcript(db, path)
+                n_lines, n_facts = n_lines + lines, n_facts + facts
+                db.commit()
+        except OSError as e:  # no permission, or deleted in between: the next sync tries this file again
+            db.rollback()
+            print(f"skipped {path}: {e.strerror or e}", file=sys.stderr)
     return n_lines, n_facts
 
 

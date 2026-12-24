@@ -399,6 +399,43 @@ def test_bad_prompt_is_logged_and_skipped_not_fatal(tx, capsys, monkeypatch):
     memfacts.sync()
 
 
+def test_unreadable_session_file_is_skipped_and_retried(tx, capsys, monkeypatch):
+    db, main = tx
+    other = main.parent / "sess2.jsonl"
+    other.write_text(line(type="user", message={"content": "second session"})
+                     + use("o2", "Read", {"file_path": "/x/o2.py"}) + result("o2", {"file": {"filePath": "/x/o2.py"}}))
+    real = memfacts.transcripts.read_lines
+
+    def refuse(path, offset):
+        if path == main:
+            raise PermissionError(13, "Permission denied")
+        return real(path, offset)
+
+    monkeypatch.setattr(memfacts.transcripts, "read_lines", refuse)
+    with open(main, "a") as f:
+        f.write(use("m9", "Read", {"file_path": "/x/m9.py"}) + result("m9", {"file": {"filePath": "/x/m9.py"}}))
+    memfacts.sync()
+    err = capsys.readouterr().err
+    assert f"skipped {main}: " in err and "Permission denied" in err
+    assert tx_facts(db, "o2") and not tx_facts(db, "m9")
+    monkeypatch.setattr(memfacts.transcripts, "read_lines", real)
+    memfacts.sync()
+    assert tx_facts(db, "m9")
+
+
+def test_file_that_vanishes_between_listing_and_reading_is_skipped(tx, capsys):
+    db, main = tx
+    ghost = main.parent / "ghost.jsonl"
+    ghost.write_text("x\n")
+    real = memfacts.transcripts.transcript_files
+    memfacts.transcripts.transcript_files = lambda: real() + [ghost.with_name("gone.jsonl")]
+    try:
+        memfacts.sync()
+    finally:
+        memfacts.transcripts.transcript_files = real
+    assert f"skipped {ghost.with_name('gone.jsonl')}: " in capsys.readouterr().err
+
+
 def test_check_counts_facts_whose_source_file_is_gone(tx, capsys):
     db, main = tx
     main.unlink()
