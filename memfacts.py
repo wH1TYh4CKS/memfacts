@@ -397,6 +397,8 @@ def prune_due(db):
 # ---- commands ----
 
 def sync():
+    if not transcripts.ROOT.is_dir():
+        print(f"memfacts: no Claude Code session folder at {transcripts.ROOT} (set MEMFACTS_TRANSCRIPTS)", file=sys.stderr)
     db = open_store()
     n_lines, n_tx = sync_transcripts(db)
     n_stale = flush_stale(db, int(time.time()))

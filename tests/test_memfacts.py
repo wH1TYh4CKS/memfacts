@@ -351,3 +351,11 @@ def test_check_reports_changed_source_and_still_exits_nonzero(tx, capsys):
     main.write_text(main.read_text().replace("git push > push.log", "git push > pusX.log"))
     assert memfacts.check() is False
     assert "not verbatim" in capsys.readouterr().out
+
+
+def test_sync_says_why_when_there_is_no_session_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(memfacts.transcripts, "ROOT", tmp_path / "nowhere")
+    monkeypatch.setattr(memfacts, "SRC_DB", tmp_path / "missing.db")
+    monkeypatch.setattr(memfacts, "OUT_DB", tmp_path / "out.db")
+    memfacts.sync()
+    assert "no Claude Code session folder" in capsys.readouterr().err
