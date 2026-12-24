@@ -4,6 +4,9 @@
 #   systemd/install.sh --with-summaries  also the summary timer; needs the MEMFACTS_* settings in the top of why.py
 set -e
 repo=$(cd "$(dirname "$0")/.." && pwd)
+case "$repo" in
+    *[!A-Za-z0-9/._+@-]*) echo "install.sh: the folder name has characters a systemd unit cannot carry safely; move the repo first: $repo" >&2; exit 1 ;;
+esac
 dest="$HOME/.config/systemd/user"
 mkdir -p "$dest"
 units="memfacts-sync.service memfacts-sync.timer"
