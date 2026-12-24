@@ -80,6 +80,7 @@ A small run is in `eval/summaries.csv`.
 ## Tests
 
 ```sh
+pip install pytest
 python3 -m pytest -q tests/
 ```
 
