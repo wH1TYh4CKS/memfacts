@@ -8,7 +8,7 @@ own Claude Code history; it cannot be re-run from this repository.
 
 The tool measured: claude-mem, which has a model write a note after each tool call.
 
-1. Notes: 30 random notes (fixed seed) from 80 written by a local 27B model, each linked to exactly one tool call.
+1. Notes: 30 random notes (fixed seed) from 88 written by a local 27B model (the count in `latency.csv`), each linked to exactly one tool call.
 2. Each note was split into claims (each fact entry, each narrative sentence): 325 claims.
 3. Each claim was labelled against the linked tool call's input and output: `supported`, `inferred_ok`
    (reasonable, not stated) or `unsupported` (invented, contradicted, or absent from that call).
@@ -22,7 +22,7 @@ Limits, stated plainly:
    earlier tool results. The check was against the linked call only.
 3. The link between a note and its tool call is by timestamp. One of the 30 notes was linked to the wrong
    call and was scored against the right one.
-4. 30 notes is a small sample, from three days of one person's work.
+4. 30 notes is a small sample.
 5. Delay (`latency.csv`): median 409 s for the local 27B model against 7.1 s for a hosted small model. The local
    figure includes queue wait on a busy local server, so it says little about the notes idea itself.
 

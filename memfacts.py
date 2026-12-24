@@ -439,13 +439,16 @@ def index_task(db, session, n):
 
 
 def fts_query(words, joiner):
-    toks = [t for t in re.findall(r"\w+", " ".join(words)) if t]
-    return f" {joiner} ".join(f'"{t}"' for t in toks)
+    """Every word as a quoted FTS5 phrase (a quote inside is doubled), so any text is plain words."""
+    toks = " ".join(words).split()
+    return f" {joiner} ".join('"' + t.replace('"', '""') + '"' for t in toks)
 
 
 def matching_tasks(db, words, k):
     """Tasks holding all words (best first); if none, tasks holding any word."""
     q = "select session, n from task_fts where task_fts match ? order by bm25(task_fts) limit ?"
+    if not fts_query(words, "AND"):
+        return []
     return (db.execute(q, (fts_query(words, "AND"), k)).fetchall()
             or db.execute(q, (fts_query(words, "OR"), k)).fetchall())
 
@@ -558,6 +561,18 @@ def check():
     return not bad
 
 
+def number(text, what, lo, hi):
+    """An integer from the command line within lo..hi, else one clear line on stderr and exit 2."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = None
+    if value is None or not lo <= value <= hi:
+        print(f"memfacts: {what} must be a whole number from {lo} to {hi}, not {text[:40]!r}", file=sys.stderr)
+        sys.exit(2)
+    return value
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "sync":
@@ -565,11 +580,11 @@ def main(argv):
     elif cmd == "find" and len(argv) > 2:
         find(argv[2:])
     elif cmd == "task" and len(argv) == 4:
-        task(argv[2], int(argv[3]))
+        task(argv[2], number(argv[3], "n", 1, 10**9))
     elif cmd == "prune":
-        prune(int(argv[2]) if len(argv) > 2 else KEEP_DAYS)
+        prune(number(argv[2], "days", 0, 36500) if len(argv) > 2 else KEEP_DAYS)
     elif cmd == "recent":
-        recent(int(argv[2]) if len(argv) > 2 else 15)
+        recent(number(argv[2], "k", 1, 10000) if len(argv) > 2 else 15)
     elif cmd == "check":
         sys.exit(0 if check() else 1)
     else:

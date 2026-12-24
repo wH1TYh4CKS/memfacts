@@ -458,3 +458,37 @@ def test_sync_says_why_when_there_is_no_session_folder(tmp_path, monkeypatch, ca
     monkeypatch.setattr(memfacts, "OUT_DB", tmp_path / "out.db")
     memfacts.sync()
     assert "no Claude Code session folder" in capsys.readouterr().err
+
+
+# ---- the command line: bad input gives one clear line and exit 2, never a traceback ----
+
+@pytest.mark.parametrize("argv", [
+    ["recent", "abc"], ["recent", "1e999"], ["recent", "99999999999999999999"], ["recent", "-5"], ["recent", "0"],
+    ["prune", "nan"], ["prune", "abc"], ["prune", "-1"], ["prune", "99999999999999999999"],
+    ["task", "zz", "abc"], ["task", "zz", "99999999999999999999"], ["task", "zz", "-1"],
+])
+def test_bad_numbers_give_one_line_and_exit_2(tx, capsys, argv):
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as stop:
+        memfacts.main(["memfacts.py", *argv])
+    out = capsys.readouterr()
+    assert stop.value.code == 2
+    assert out.out == "" and out.err.startswith("memfacts: ") and len(out.err.strip().splitlines()) == 1
+
+
+def test_good_numbers_still_work(tx, capsys):
+    memfacts.main(["memfacts.py", "recent", "5"])
+    memfacts.main(["memfacts.py", "task", "sess1", "1"])
+    memfacts.main(["memfacts.py", "prune", "365"])
+    assert "pruned 0 tasks older than 365 days" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("words", [['"'], ["'*'"], ["a", '"b'], ["x*", "OR", "NOT"], ["(", ")"], ["AND"], ["near/2"], ["col:x"], [""], ["-x"]])
+def test_find_takes_any_text_as_plain_words(tx, words):
+    memfacts.find(words)
+
+
+def test_find_still_finds_words_with_quotes_and_punctuation_around(tx, capsys):
+    capsys.readouterr()
+    memfacts.find(['"push"'])
+    assert "push" in capsys.readouterr().out

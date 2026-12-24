@@ -53,7 +53,8 @@ python3 memfacts.py prune 90      # drop tasks older than 90 days (sync does thi
 ```
 
 The store is `~/.local/share/memfacts/memfacts.db`; set `MEMFACTS_DB` to move it and `MEMFACTS_TRANSCRIPTS` to read
-another session folder. Known gap: command output is not kept, so a search for text that only appeared in output misses.
+another session folder. `sync` also reads a claude-mem database (read-only) when one lies at `~/.claude-mem/claude-mem.db`;
+set `MEMFACTS_SRC` to a path that does not exist to turn that off. Known gap: command output is not kept, so a search for text that only appeared in output misses.
 
 ### Keep it synced and show recent work at session start
 
