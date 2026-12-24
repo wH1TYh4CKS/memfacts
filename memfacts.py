@@ -92,7 +92,7 @@ def new_prompt_rows(src, after_id):
 
 def parse_json(text):
     try:
-        return json.loads(text) if text else {}
+        return transcripts.load_object(text.encode("utf-8", "replace")) if text else {}
     except ValueError:
         return {"text": text}
 
@@ -281,12 +281,12 @@ def finish_call(db, path, off, tuid, resp):
     return store_facts(db, row[:7], json.loads(row[7]), resp, f"tx:{path}:{row[8]}:{off}")
 
 
-def skip_bad_call(tuid, fn, *args):
-    """Run one step for one tool call; a malformed call is logged and skipped so it cannot block every later sync."""
+def skip_bad_call(what, fn, *args):
+    """Run one step for one prompt or tool call; a malformed one is logged and skipped so it cannot block every later sync."""
     try:
         return fn(*args)
     except (TypeError, ValueError, AttributeError, KeyError, IndexError) as e:
-        print(f"skipped malformed tool call {tuid}: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"skipped malformed {what}: {type(e).__name__}: {e}", file=sys.stderr)
         return 0
 
 
@@ -298,11 +298,11 @@ def read_transcript(db, path):
         text = transcripts.prompt_text(obj)
         if text is not None:
             n += 1
-            store_prompt(db, session, n, text, transcripts.epoch(obj))
+            skip_bad_call(f"prompt {n}", store_prompt, db, session, n, text, transcripts.epoch(obj))
         for use in transcripts.tool_uses(obj):
-            skip_bad_call(use[0], hold_call, db, path, off, obj, session, n, use)
+            skip_bad_call(f"tool call {use[0]}", hold_call, db, path, off, obj, session, n, use)
         for tuid, resp in transcripts.tool_results(obj):
-            stored += skip_bad_call(tuid, finish_call, db, path, off, tuid, resp) or 0
+            stored += skip_bad_call(f"tool call {tuid}", finish_call, db, path, off, tuid, resp) or 0
     db.execute("insert or replace into files values (?,?,?)", (str(path), new_offset, n))
     return len(lines), stored
 

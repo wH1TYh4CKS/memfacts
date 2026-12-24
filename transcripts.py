@@ -22,10 +22,26 @@ def session_of(path):
     return f"{path.parent.parent.name}/{path.stem}" if path.parent.name == "subagents" else path.stem
 
 
+def no_half_pairs(obj):
+    """The same JSON value with half of a cut-off emoji pair replaced by "?": SQLite cannot store it."""
+    if isinstance(obj, str):
+        return obj.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(obj, dict):
+        return {no_half_pairs(k): no_half_pairs(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [no_half_pairs(v) for v in obj]
+    return obj
+
+
+def load_object(raw):
+    obj = json.loads(raw)
+    return no_half_pairs(obj) if b"\\ud" in raw.lower() else obj
+
+
 def parse_object(raw):
     """The line as a JSON object, else None (broken JSON, or a bare list, string, number or null)."""
     try:
-        obj = json.loads(raw)
+        obj = load_object(raw)
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
@@ -49,7 +65,7 @@ def read_lines(path, offset):
 def read_line_at(path, offset):
     with open(path, "rb") as f:
         f.seek(offset)
-        return json.loads(f.readline())
+        return load_object(f.readline())
 
 
 def epoch(obj):

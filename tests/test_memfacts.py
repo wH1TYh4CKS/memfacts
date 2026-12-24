@@ -359,6 +359,46 @@ def test_malformed_call_is_logged_and_skipped(tx, capsys):
     memfacts.sync()  # and the next sync is not blocked either
 
 
+def test_half_of_an_emoji_pair_does_not_stop_sync_and_check_agrees(tx, capsys):
+    db, main = tx
+    with open(main, "a") as f:
+        f.write(line(type="user", message={"content": "cut off emoji \ud83d here"})
+                + use("emo1", "Bash", {"command": "echo \ud83d"}) + result("emo1", {"stdout": "\ud83d", "stderr": ""})
+                + use("after1", "Read", {"file_path": "/x/after.py"}) + result("after1", {"file": {"filePath": "/x/after.py"}}))
+    memfacts.sync()
+    memfacts.sync()
+    assert ("sess1", 3, "file_path", "/x/after.py") in tx_facts(db, "after1")
+    assert db.execute("select text from prompts where session='sess1' and prompt_number=3").fetchone()[0] == "cut off emoji ? here"
+    assert db.execute("select value from facts where tool_use_id='emo1' and field='command'").fetchone()[0] == "echo ?"
+    capsys.readouterr()
+    assert memfacts.check()
+    assert "0 not verbatim" in capsys.readouterr().out
+
+
+def test_load_object_replaces_half_pairs_everywhere_and_keeps_whole_ones():
+    obj = memfacts.transcripts.load_object(b'{"a\\ud800": ["x\\ud800y", {"k": "\\ud83d\\ude00"}], "n": 1}')
+    assert obj == {"a?": ["x?y", {"k": "\U0001F600"}], "n": 1}
+
+
+def test_bad_prompt_is_logged_and_skipped_not_fatal(tx, capsys, monkeypatch):
+    db, main = tx
+    real = memfacts.store_prompt
+
+    def picky(db_, session, n, text, ts):
+        if "BADPROMPT" in text:
+            raise ValueError("cannot store")
+        return real(db_, session, n, text, ts)
+
+    monkeypatch.setattr(memfacts, "store_prompt", picky)
+    with open(main, "a") as f:
+        f.write(line(type="user", message={"content": "BADPROMPT"})
+                + use("p1", "Read", {"file_path": "/x/p1.py"}) + result("p1", {"file": {"filePath": "/x/p1.py"}}))
+    memfacts.sync()
+    assert ("sess1", 3, "file_path", "/x/p1.py") in tx_facts(db, "p1")
+    assert "prompt" in capsys.readouterr().err
+    memfacts.sync()
+
+
 def test_check_counts_facts_whose_source_file_is_gone(tx, capsys):
     db, main = tx
     main.unlink()
