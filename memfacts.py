@@ -42,12 +42,14 @@ SECRET_RES = [
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"""(?i)\b(cookie|set-cookie|authorization)\s*:\s*[^\n'"]+"""),
-    re.compile(r"(?i)\b[A-Z0-9_]*(password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Z0-9_]*"
-               r"""["']?\s*[=:]\s*(?:"[^"\n]{4,}"|'[^'\n]{4,}'|["']?[^\s"',;]{4,})"""),
+    re.compile(r"(?i)\b[A-Z0-9_]*(password|passwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key)[A-Z0-9_]*"
+               r"""["']?\s*[=:](?:\\?\s)*(?:"(?:\\\n|[^"\n]){4,}"|'(?:\\\n|[^'\n]){4,}'|["']?(?:\\\n|[^\s"',;]){4,})"""),
     re.compile(r"(?i)(?<![\w-])--?[a-z0-9-]*(password|passwd|secret|token|api-?key|access-?key|private-?key)[a-z0-9-]*"
-               r"""\s+["']?[^\s"',;-][^\s"',;]{3,}"""),
-    re.compile(r"(?i)\bcurl\b[^\n|;&]*?\s(-u|--user)[\s=]+['\"]?[^\s:'\"]+:[^\s'\"]+"),
-    re.compile(r"(?i)\bsshpass\s+-p\s*['\"]?[^\s'\"]+"),
+               r"""(?:\\?\s)+["']?(?!\\\s)[^\s"',;-](?:\\\n|[^\s"',;]){3,}"""),
+    re.compile(r"(?i)\bcurl\b(?:\\\n|[^\n|;&]){0,2000}?\s(-u|--user)(?:\\?\s|=)+['\"]?[^\s:'\"]+:[^\s'\"]+"),
+    re.compile(r"(?i)\bsshpass(?:\\?\s)+-p(?:\\?\s)*['\"]?[^\s'\"\\]+"),
+    re.compile(r"(?i)\b(mysql|mysqldump|mysqladmin|mariadb)\b(?:\\\n|[^\n|;&]){0,500}?\s-p['\"]?[^\s'\"\\][^\s'\"]*"),
+    re.compile(r"\bSK[0-9a-f]{32}\b|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),
     re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:[^/\s@'\"]+@"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"),
 ]

@@ -292,6 +292,28 @@ def test_secret_cut_by_length_limit_is_still_redacted():
     assert secret[:14] not in "\n".join(v for _, v in facts)
 
 
+@pytest.mark.parametrize("text, secret", [
+    ("export API_KEY=\\\nsplitSecretPart1ABCDEF", "splitSecretPart1ABCDEF"),
+    ("export API_KEY=\\\n  splitSecretPart1ABCDEF", "splitSecretPart1ABCDEF"),
+    ("export DB_PASSWORD=\"first part \\\nsecond part\"", "second part"),
+    ("deploy --api-key \\\nabcd1234efgh --verbose", "abcd1234efgh"),
+    ("curl -s \\\n -u admin:curlPass88 http://x", "curlPass88"),
+    ("sshpass \\\n -p sshPassWord77 ssh a@b", "sshPassWord77"),
+    ("mysql -p'mysqlPw!zz9' db", "mysqlPw!zz9"),
+    ("mysqldump -u root -pmysqlPw9 db", "mysqlPw9"),
+    ("export CS='AccountName=x;AccountKey=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA=='", "Zm9vYmFyYmF6"),
+    ("echo SK" + "0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef"),
+    ("echo SG.abcdefghijklmnopqrstuv.wxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "abcdefghijklmnopqrstuv"),
+])
+def test_continued_lines_mysql_azure_twilio_sendgrid_redacted(text, secret):
+    assert secret not in memfacts.redact(text)
+
+
+def test_redact_keeps_mysql_without_password():
+    for text in ("mysql -u root db", "mysql -h host -P 3306 mydb"):
+        assert memfacts.redact(text) == text
+
+
 @pytest.fixture()
 def leak(tmp_path, monkeypatch):
     token = "ghp_FAKEfakeFAKEfakeFAKEfake1234567890"
