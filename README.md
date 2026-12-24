@@ -1,24 +1,89 @@
-# memfacts — agent memory with no made-up facts
+# memfacts: searchable memory for Claude Code, copied by code
 
-Coding agents forget everything between sessions, so memory tools ask a model to write notes about what happened. Those notes can be wrong. In a check of 30 such notes (325 claims, graded by a second model and spot-checked by hand), **27% of notes contained at least one claim the session did not support**, and notes arrived about 7 minutes late.
+memfacts copies facts from Claude Code's session files (`~/.claude/projects`) into one SQLite file: the commands
+run, files written, errors seen and what you asked. A program does the copying, not a model, so nothing is
+paraphrased or invented. `memfacts.py check` re-reads each fact's source and proves the fact is a verbatim copy.
+Secrets are redacted by pattern before storage (patterns can miss some).
 
-memfacts takes the opposite approach: facts are **copied by code** from the agent's own tool calls (files touched, commands run, what was asked), not written by a model. Secrets are redacted before storage. An optional one-line summary per task is written by a local model only when the GPUs are idle, and is **thrown away** if it names anything not in the copied facts.
+Requirements: Python 3 with SQLite FTS5 (CI runs 3.12), standard library only. The optional timers need Linux with systemd.
 
-- Syncs every 30 seconds via systemd timers; shows recent work at the start of each new session.
-- Rebuilt 32k facts from existing transcripts.
-- Old tasks pruned after 90 days so the store stays small.
-- Known gap: command output is not kept, so a few searches miss.
-
-## Built with
-
-Python, SQLite, systemd timers, a local LLM through an OpenAI-compatible API. Tests: `python3 -m pytest -q tests/`.
-
-## Usage
+## Try it in 10 seconds, no GPU, no model, no real history
 
 ```sh
-python3 memfacts.py sync          # copy new tool-call facts from transcripts
+git clone <this repo> && cd memfacts
+sh demo.sh
+```
+
+`demo.sh` writes a made-up session containing a fake token to a temp folder, then runs the real commands on it
+(`HOME` is not touched). Output, paths shortened:
+
+```
+$ memfacts.py find pytest
+demo-ses#1	Bash.command	'export [REDACTED]; pytest tests/test_cart.py'
+demo-ses#1	Bash.command	'pytest tests/test_cart.py > test.log'
+
+$ memfacts.py check
+checked 16 facts: 16 verified, 0 not verbatim, 0 source gone
+
+(the source session file was just changed behind the store's back)
+$ memfacts.py check
+NOT VERBATIM fact 1 (src tx:.../demo-session.jsonl:174:447) command: "grep -n 'def total' shop/cart.py"
+checked 16 facts: 15 verified, 1 not verbatim, 0 source gone
+```
+
+The second `check` exits with code 1. Full script output: `sh demo.sh`.
+
+## Why
+
+Memory tools for coding agents usually ask a model to write notes about what happened, and those notes can be
+wrong. In a 30-note trial of such a tool, 8 notes (27%) held at least one claim not supported by the tool call
+they were linked to, 19 of 325 claims (5.8%) in all. Some of those claims may be true from earlier context, and
+one model graded them. Method, limits and the raw counts are in [eval/](eval/README.md); the same folder holds a
+10-question search comparison (memfacts answered 8, the note-based tool 9, after tuning on the same questions).
+
+## Use
+
+```sh
+python3 memfacts.py sync          # copy new tool-call facts from session files
 python3 memfacts.py recent        # recent tasks, one line each
 python3 memfacts.py find <words>  # search per task
-python3 memfacts.py prune 90      # drop tasks older than 90 days
-systemd/install.sh                # install the sync + summary timers
+python3 memfacts.py task <session> <n>   # every fact of one task
+python3 memfacts.py check         # every stored fact must be a verbatim copy of its redacted source
+python3 memfacts.py prune 90      # drop tasks older than 90 days (sync does this once a day)
 ```
+
+The store is `~/.local/share/memfacts/memfacts.db`; set `MEMFACTS_DB` to move it and `MEMFACTS_TRANSCRIPTS` to read
+another session folder. Known gap: command output is not kept, so a search for text that only appeared in output misses.
+
+### Keep it synced and show recent work at session start
+
+```sh
+systemd/install.sh     # sync timer, every 30 s, as a systemd user unit
+```
+
+To print recent work at the start of each Claude Code session, add a `SessionStart` hook to
+`~/.claude/settings.json` (path to this folder filled in; this hook is not tested by CI):
+
+```json
+{"hooks": {"SessionStart": [{"hooks": [{"type": "command",
+  "command": "python3 /path/to/memfacts/memfacts.py sync && python3 /path/to/memfacts/memfacts.py recent 15"}]}]}}
+```
+
+## Optional: one-line summaries from a model
+
+`why.py` can ask a model for one sentence per task and keep it only if (1) every path, URL, number and name in it
+appears as a whole word in the copied facts, and (2) a second small model scores it as supported (at least 0.5).
+It is off unless the `MEMFACTS_LLM_*` and `MEMFACTS_SUPPORT_*` settings listed at the top of `why.py` are set;
+`systemd/install.sh --with-summaries` also installs its timer, which reads them from `~/.config/memfacts/env`.
+A small run is in `eval/summaries.csv`.
+
+## Tests
+
+```sh
+python3 -m pytest -q tests/
+```
+
+Covers redaction (fake secrets must not reach any table or the database file), verbatim checking, unfinished
+and half-written calls, pruning, the installer, the demo and the `why.py` checks with stand-in model calls.
+
+Licence: all rights reserved, published for reading and evaluation; see LICENSE.

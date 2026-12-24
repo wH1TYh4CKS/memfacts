@@ -1,0 +1,11 @@
+task,verdict,seconds,names_missing,support_score
+T1,keep,24.5,0,0.8
+T2,keep,42.3,0,0.75
+T3,keep,29.2,0,0.78
+T4,keep,26.7,0,0.75
+T5,keep,17.8,0,0.8
+T6,drop:names,28.2,1,0.73
+T7,keep,33.2,0,0.8
+T8,keep,23.1,0,0.68
+T9,keep,21.0,0,0.75
+T10,keep,25.7,0,0.68
