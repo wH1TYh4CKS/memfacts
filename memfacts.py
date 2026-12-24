@@ -9,8 +9,8 @@
   memfacts.py prune [days]         drop tasks older than days (default 90) and shrink the file; sync runs it daily
   memfacts.py recent [k]           last k tasks (default 15) for session start: prompt + checked why-line or files
 
-Plan + why: ~/spaces/dev/plans/memfacts-plan.html (Layer 1). Sources stay where they are; this store keeps
-only short copied fields keyed by tool_use_id, each with its source location, secrets redacted before storing.
+Sources stay where they are; this store keeps only short copied fields keyed by tool_use_id, each with its
+source location, secrets redacted (by pattern) before storing.
 """
 import json
 import os
@@ -506,7 +506,7 @@ def recent_line(db, session, n, ts):
 def recent(k=15):
     db = open_store()
     print("# memfacts: recent work (copied from tool calls by code; 'did' lines checked against them)")
-    print("Details: python3 ~/spaces/dev/memfacts/memfacts.py task <session> <n> | find <words>")
+    print(f"Details: python3 {Path(__file__).resolve()} task <session> <n> | find <words>")
     for session, n, ts in recent_tasks(db, k):
         print(recent_line(db, session, n, ts))
 
