@@ -18,6 +18,7 @@ import re
 import sqlite3
 import sys
 import time
+from bisect import bisect_left
 from pathlib import Path
 
 import transcripts
@@ -127,12 +128,29 @@ def error_lines(text):
 
 
 PATH_RE = re.compile(r"[\w./~${}:+@%,-]+")
-HEREDOC_RE = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\s*\1\b", re.S)
+HEREDOC_RE = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?")
+END_RE = re.compile(r"^[^\S\n]*(\w+)", re.M)
 
 
 def shell_only(command):
     """Command with heredoc bodies cut out, so their text is not read as shell."""
-    return HEREDOC_RE.sub("", command)
+    newlines = [i for i, c in enumerate(command) if c == "\n"]
+    ends = {}
+    for m in END_RE.finditer(command):
+        ends.setdefault(m[1], []).append(m.span(1))
+    kept, done = [], 0
+    for m in HEREDOC_RE.finditer(command):
+        if m.start() < done:
+            continue
+        n = bisect_left(newlines, m.end())
+        if n + 1 >= len(newlines):
+            break
+        spans = ends.get(m[1], [])
+        i = bisect_left(spans, (newlines[n + 1] + 1,))
+        if i < len(spans):
+            kept.append(command[done:m.start()])
+            done = spans[i][1]
+    return "".join(kept) + command[done:]
 
 
 def written_paths(command):

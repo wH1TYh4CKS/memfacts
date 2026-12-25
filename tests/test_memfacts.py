@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -109,6 +110,30 @@ def test_sync_is_incremental(dbs, capsys):
 def test_heredoc_and_arrows_are_not_redirects():
     cmd = "cd x && python3 - <<'EOF'\nold = \"listen -> wa/inbox.jsonl\"\nopen('a','w')\nEOF\necho ok > done.txt; f => g"
     assert memfacts.written_paths(cmd) == ["done.txt"]
+
+
+def test_unterminated_heredocs_scan_in_linear_time():
+    cmd = "cat <<EOF\n" * 20000
+    start = time.process_time()
+    assert memfacts.shell_only(cmd) == cmd
+    assert time.process_time() - start < 1
+
+
+@pytest.mark.parametrize("command,shell", [
+    ("cat <<EOF\nbody\nEOF\nls", "cat \nls"),
+    ("cat <<'EOF'\nbody\nEOF\nls", "cat \nls"),
+    ('cat <<"EOF"\nbody\nEOF\nls', "cat \nls"),
+    ("cat <<-EOF\n\tbody\n\tEOF\nls", "cat \nls"),
+    ("cat << EOF > a.txt\nbody\nEOF\nls", "cat \nls"),
+    ("a <<X\n1\nX\nb <<Y\n2\nY\nc", "a \nb \nc"),
+    ("a <<X\n<<Y\nX\nb\nY", "a \nb\nY"),
+    ("a <<NO\nb <<Y\n2\nY\nc", "a <<NO\nb \nc"),
+    ("cat <<EOF\nEOFX\nEOF\nls", "cat \nls"),
+    ("cat <<EOF\n\n\nEOF\nls", "cat \nls"),
+    ("echo '<<EOF' and nothing else", "echo '<<EOF' and nothing else"),
+])
+def test_shell_only_cuts_heredoc_bodies(command, shell):
+    assert memfacts.shell_only(command) == shell
 
 
 def test_rust_doc_line():
