@@ -23,3 +23,11 @@ def test_totals_match_what_the_readmes_say():
 def test_summary_table_matches_the_text():
     rows = (REPO / "eval/summaries.csv").read_text().splitlines()[1:]
     assert len(rows) == 10 and sum(r.split(",")[1] == "keep" for r in rows) == 9
+
+
+def test_redaction_recall_matches_the_readme():
+    out = subprocess.run([sys.executable, str(REPO / "eval/redaction.py")], capture_output=True, text=True, check=True).stdout
+    assert "recall: 12 of 17 fake secrets redacted (71%)" in out
+    assert "false positives: 1 of 10 near-misses changed" in out
+    readme = " ".join((REPO / "README.md").read_text().split())
+    assert "recall 12 of 17 fake secrets redacted (71%)" in readme and "1 of 10 near-misses" in readme

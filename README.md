@@ -78,6 +78,25 @@ It is off unless the `MEMFACTS_LLM_*` and `MEMFACTS_SUPPORT_*` settings listed a
 `systemd/install.sh --with-summaries` also installs its timer, which reads them from `~/.config/memfacts/env`.
 A small run is in `eval/summaries.csv`.
 
+## How much does redaction catch?
+
+`python3 eval/redaction.py` runs the redaction patterns over a small corpus of made-up secrets and harmless
+look-alikes. Current result: recall 12 of 17 fake secrets redacted (71%), false positives 1 of 10 near-misses
+changed.
+
+The five that get through are stored as written:
+
+1. a password mentioned in a plain sentence
+2. `pwd=` inside a `psql` connection string
+3. `docker login -p`
+4. text piped into `chpasswd`
+5. a random key with no name next to it
+
+The false positive is `max_tokens=4096`, which is hidden although it is only a setting. The corpus is hand-written
+by the author and is not a sample of real sessions, so read the number as a list of known gaps, not as a rate you
+can expect on your own history. AWS key IDs, authorization headers with a bare token and private key blocks are
+not in this corpus. Treat the database file as sensitive either way.
+
 ## Tests
 
 ```sh
